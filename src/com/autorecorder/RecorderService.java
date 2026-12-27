@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
 import android.media.MediaRecorder;
 import android.media.MediaScannerConnection;
@@ -19,6 +20,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.Vibrator;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
@@ -27,7 +29,9 @@ import android.widget.Toast;
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 음량 버튼을 길게 누르면 녹음을 켜고 끈다.
@@ -37,7 +41,9 @@ public class RecorderService extends AccessibilityService {
     static final String PREFS = "settings";
     static final String PREF_KEEP_AWAKE = "keep_awake";
     private static final String ACTION_STOP = "com.autorecorder.STOP";
+    static final String PREF_USE_TORCH = "use_torch";
     private static final int NOTIFICATION_ID = 1;
+    private static final long SAME_PRESS_MS = 3000;
 
     static RecorderService instance;
 
@@ -52,6 +58,33 @@ public class RecorderService extends AccessibilityService {
     private MediaRecorder recorder;
     private File file;
     private LongPress press;
+    private CameraManager camera;
+    private final Map<String, Boolean> torchState = new HashMap<String, Boolean>();
+    private long lastButtonToggle = -SAME_PRESS_MS;
+
+    /**
+     * 폴더2는 닫은 상태에서 아래 버튼을 길게 누르면 버튼 신호를 앱에 주지 않고 손전등을 켠다.
+     * 그래서 화면이 꺼진 동안 손전등이 켜지면 버튼을 길게 누른 것으로 본다.
+     */
+    private final CameraManager.TorchCallback torchCallback = new CameraManager.TorchCallback() {
+        @Override
+        public void onTorchModeChanged(String cameraId, boolean enabled) {
+            // 등록 직후의 첫 알림은 현재 상태일 뿐이므로 변화로 보지 않는다.
+            Boolean before = torchState.put(cameraId, enabled);
+            if (before == null || before || !enabled) return;
+            if (power.isInteractive() || !getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getBoolean(PREF_USE_TORCH, true)) {
+                return;
+            }
+            try {
+                camera.setTorchMode(cameraId, false);
+            } catch (Exception e) {
+                // 끄지 못하면 손전등이 켜진 채로 남는다.
+            }
+            press.cancel();
+            toggleFromButton();
+        }
+    };
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -96,7 +129,7 @@ public class RecorderService extends AccessibilityService {
 
             @Override
             public void onLongPress() {
-                toggleRecording();
+                toggleFromButton();
             }
         });
 
@@ -105,6 +138,10 @@ public class RecorderService extends AccessibilityService {
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(ACTION_STOP);
         registerReceiver(receiver, filter);
+
+        camera = (CameraManager) getSystemService(CAMERA_SERVICE);
+        torchState.clear();
+        camera.registerTorchCallback(torchCallback, handler);
 
         if (!power.isInteractive()) listenWhileScreenOff();
     }
@@ -191,6 +228,14 @@ public class RecorderService extends AccessibilityService {
         } catch (SecurityException e) {
             // 방해 금지 모드에서는 벨소리 음량을 바꿀 수 없다.
         }
+    }
+
+    /** 한 번 누른 것이 버튼과 손전등 양쪽에서 잡혀도 한 번만 처리한다. */
+    private void toggleFromButton() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastButtonToggle < SAME_PRESS_MS) return;
+        lastButtonToggle = now;
+        toggleRecording();
     }
 
     boolean isRecording() {
@@ -291,6 +336,7 @@ public class RecorderService extends AccessibilityService {
             stopRecording();
             stopListeningWhileScreenOff();
             unregisterReceiver(receiver);
+            camera.unregisterTorchCallback(torchCallback);
         }
         return super.onUnbind(intent);
     }

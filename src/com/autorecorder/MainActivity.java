@@ -75,6 +75,19 @@ public class MainActivity extends Activity {
         });
         layout.addView(keepAwake);
 
+        CheckBox useTorch = new CheckBox(this);
+        useTorch.setText("닫은 상태에서 손전등이 켜지면 끄고 녹음");
+        useTorch.setChecked(getSharedPreferences(RecorderService.PREFS, MODE_PRIVATE)
+                .getBoolean(RecorderService.PREF_USE_TORCH, true));
+        useTorch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton button, boolean checked) {
+                getSharedPreferences(RecorderService.PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(RecorderService.PREF_USE_TORCH, checked).apply();
+            }
+        });
+        layout.addView(useTorch);
+
         TextView help = new TextView(this);
         help.setText("음량 버튼을 1초 누르면 녹음 시작(진동 1번), 다시 1초 누르면 저장(진동 2번).\n"
                 + "긴 진동 1번은 실패입니다.\n저장 위치: 내장 메모리/AutoRecorder");
